@@ -117,6 +117,16 @@ ssh -o 'ProxyCommand=./huproxyclient -auth=@<(echo thomas:secretpassword) wss://
 ssh -o 'ProxyCommand=./huproxyclient -auth=@$HOME/.huproxy.pw wss://proxy.example.com/proxy/%h/%p' shell.example.com
 ```
 
+An OAuth2 token can be given with `-token`, read from a file with
+`-token=@<filename>`, or printed by a command with `-token_cmd`. The command
+is run through the shell (`cmd /C` on Windows) for every connection, so it
+can refresh the token. If it fails or prints nothing, huproxyclient exits.
+
+```bash
+ssh -o 'ProxyCommand=./huproxyclient -token=@$HOME/.huproxy.token wss://proxy.example.com/proxy/%h/%p' shell.example.com
+ssh -o 'ProxyCommand=./huproxyclient -token_cmd="get-token --audience huproxy" wss://proxy.example.com/proxy/%h/%p' shell.example.com
+```
+
 If remote server uses self-signed or invalid certificate then use `-insecure_conn`, for example:
 
 ```bash

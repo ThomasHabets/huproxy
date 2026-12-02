@@ -23,6 +23,8 @@ import (
 	"io/ioutil"
 	"net/http"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -36,7 +38,8 @@ import (
 var (
 	writeTimeout = flag.Duration("write_timeout", 10*time.Second, "Write timeout")
 	basicAuth    = flag.String("auth", "", "HTTP Basic Auth in @<filename> or <username>:<password> format.")
-	oauthToken   = flag.String("token", "", "OAuth2 authentication token in JSON web token format.")
+	oauthToken   = flag.String("token", "", "OAuth2 authentication token in @<filename> or JSON web token format.")
+	tokenCmd     = flag.String("token_cmd", "", "Command that prints the OAuth2 authentication token. Run through the shell.")
 	certFile     = flag.String("cert", "", "Certificate Auth File")
 	keyFile      = flag.String("key", "", "Certificate Key File")
 	verbose      = flag.Bool("verbose", false, "Verbose.")
@@ -58,6 +61,27 @@ func secretString(s string) (string, error) {
 		return strings.TrimSpace(string(b)), err
 	}
 	return s, nil
+}
+
+// commandToken runs command through the shell and returns its trimmed
+// output. The command's stderr is passed through.
+func commandToken(command string) (string, error) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/C", command)
+	} else {
+		cmd = exec.Command("sh", "-c", command)
+	}
+	cmd.Stderr = os.Stderr
+	b, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	t := strings.TrimSpace(string(b))
+	if t == "" {
+		return "", fmt.Errorf("empty output")
+	}
+	return t, nil
 }
 
 func dialError(url string, resp *http.Response, err error) {
@@ -83,6 +107,10 @@ func main() {
 		log.Fatalf("Want exactly one arg")
 	}
 	url := flag.Arg(0)
+
+	if *oauthToken != "" && *tokenCmd != "" {
+		log.Fatalf("-token and -token_cmd are mutually exclusive")
+	}
 
 	if *verbose {
 		log.Infof("huproxyclient %s", huproxy.Version)
@@ -123,7 +151,19 @@ func main() {
 	}
 
 	if *oauthToken != "" {
-		head["Authorization"] = []string{"Bearer " + *oauthToken}
+		ss, err := secretString(*oauthToken)
+		if err != nil {
+			log.Fatalf("Error reading token %q: %v", *oauthToken, err)
+		}
+		head["Authorization"] = []string{"Bearer " + ss}
+	}
+
+	if *tokenCmd != "" {
+		t, err := commandToken(*tokenCmd)
+		if err != nil {
+			log.Fatalf("Error getting token from %q: %v", *tokenCmd, err)
+		}
+		head["Authorization"] = []string{"Bearer " + t}
 	}
 
 	// Load client cert
