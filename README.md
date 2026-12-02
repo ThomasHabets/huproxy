@@ -69,6 +69,14 @@ Start proxy with specific <IP:port>:
 ./huproxy -listen 10.1.2.3:8086
 ```
 
+Only allow some destinations (default is to allow any). `-allow` may be
+repeated. Host names are compared case-insensitively and are not resolved, so
+the client must use the same name. Write IPv6 addresses in brackets:
+
+```bash
+./huproxy -allow shell.example.com:22 -allow '[2001:db8::1]:22'
+```
+
 ## Running
 
 These commands assume that HTTPS is used. If not, then change "wss://"
