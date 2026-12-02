@@ -20,6 +20,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -36,8 +37,42 @@ var (
 	writeTimeout     = flag.Duration("write_timeout", 10*time.Second, "Write timeout.")
 	url              = flag.String("url", "proxy", "Path to listen to.")
 
+	allowed  = destinations{}
 	upgrader websocket.Upgrader
 )
+
+type destination struct {
+	host, port string
+}
+
+// destinations is the set of host:port pairs given with -allow.
+// Hosts are compared case-insensitively, ports as exact strings.
+type destinations map[destination]bool
+
+func (d destinations) String() string {
+	var s []string
+	for k := range d {
+		s = append(s, net.JoinHostPort(k.host, k.port))
+	}
+	return strings.Join(s, ",")
+}
+
+func (d destinations) Set(s string) error {
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return err
+	}
+	if host == "" || port == "" {
+		return fmt.Errorf("want host:port, got %q", s)
+	}
+	d[destination{strings.ToLower(host), port}] = true
+	return nil
+}
+
+// allows returns true if no -allow was given, or if host:port is listed.
+func (d destinations) allows(host, port string) bool {
+	return len(d) == 0 || d[destination{strings.ToLower(host), port}]
+}
 
 func handleProxy(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
@@ -46,6 +81,12 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	host := vars["host"]
 	port := vars["port"]
+
+	if !allowed.allows(host, port) {
+		log.Warningf("Refusing destination %q:%q from %s", host, port, r.RemoteAddr)
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -101,6 +142,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	flag.Var(allowed, "allow", "Allowed destination in host:port format. May be repeated. Default is to allow any destination.")
 	flag.Parse()
 
 	upgrader = websocket.Upgrader{
