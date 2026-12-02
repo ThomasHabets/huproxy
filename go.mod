@@ -1,14 +1,19 @@
-module github.com/google/huproxy
+module github.com/ThomasHabets/huproxy
 
-go 1.16
+go 1.24.0
 
 require (
-	github.com/alexbrainman/sspi v0.0.0-20210105120005-909beea2cc74 // indirect
 	github.com/aus/proxyplease v0.1.0
-	github.com/gorilla/mux v1.8.0
-	github.com/gorilla/websocket v1.5.0
+	github.com/gorilla/mux v1.8.1
+	github.com/gorilla/websocket v1.5.3
+	github.com/sirupsen/logrus v1.10.2
+)
+
+require (
+	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect
+	github.com/git-lfs/go-ntlm v0.0.0-20190401175752-c5056e7fa066 // indirect
 	github.com/rapid7/go-get-proxied v0.0.0-20220112221009-42bdac6386fc // indirect
-	github.com/sirupsen/logrus v1.9.0
-	golang.org/x/net v0.7.0 // indirect
+	golang.org/x/net v0.50.0 // indirect
+	golang.org/x/sys v0.41.0 // indirect
 	h12.io/socks v1.0.3 // indirect
 )
