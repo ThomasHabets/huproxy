@@ -52,9 +52,10 @@ type destination struct {
 
 // destinations is the set of destinations given with -allow.
 //
-// A host name is compared case-insensitively and never resolved. An address
-// or a prefix is compared with the address a request names, however that is
-// written. A port is a number, or 0 for any port.
+// A host name is compared without regard to the case of ASCII letters, and
+// never resolved. An address or a prefix is compared with the address a
+// request names, however that is written. A port is a number, or 0 for any
+// port.
 type destinations map[destination]bool
 
 func (d destinations) String() string {
@@ -76,14 +77,46 @@ func (d destinations) String() string {
 }
 
 // parseAddr returns the address that host is to the dialer: an IPv4-mapped
-// IPv6 address is the IPv4 address. An address with a zone is not handled
-// here, and is compared as a name.
+// IPv6 address is the IPv4 address. An address with a zone is not an address
+// here. Set refuses one, so a request for one matches nothing.
 func parseAddr(host string) (netip.Addr, bool) {
 	a, err := netip.ParseAddr(host)
 	if err != nil || a.Zone() != "" {
 		return netip.Addr{}, false
 	}
 	return a.Unmap(), true
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// checkName refuses what is not a host name, and what a resolver may take
+// for an address written in another form, such as 010.0.0.1 or 2130706433.
+func checkName(name string) error {
+	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
+	for _, l := range labels {
+		if l == "" {
+			return fmt.Errorf("empty label in host name %q", name)
+		}
+		for _, c := range []byte(l) {
+			if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+				return fmt.Errorf("invalid character %q in host name %q", c, name)
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	if strings.Trim(last, "0123456789") == "" ||
+		strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "" {
+		return fmt.Errorf("%q is neither a host name nor an address", name)
+	}
+	return nil
 }
 
 func parsePort(s string) (uint16, bool) {
@@ -123,33 +156,39 @@ func (d destinations) Set(s string) error {
 	} else if strings.Contains(host, "*") {
 		return fmt.Errorf("only the port can be *, got %q", s)
 	} else {
-		k.host = strings.ToLower(host)
+		k.host = asciiLower(host)
+		if err := checkName(k.host); err != nil {
+			return err
+		}
 	}
 	d[k] = true
 	return nil
 }
 
-// allows returns true if no -allow was given, or if one of them covers
-// host:port.
-func (d destinations) allows(host, port string) bool {
+// check returns the host and port to dial, and true if the destination is
+// allowed. With no -allow given everything is allowed and returned unchanged.
+// Otherwise what is returned is the value that was compared with the list,
+// not the request's spelling of it.
+func (d destinations) check(host, port string) (string, string, bool) {
 	if len(d) == 0 {
-		return true
+		return host, port, true
 	}
 	p, ok := parsePort(port)
 	if !ok {
-		return false
+		return "", "", false
 	}
+	port = strconv.Itoa(int(p))
 	a, ok := parseAddr(host)
 	if !ok {
-		host = strings.ToLower(host)
-		return d[destination{host: host, port: p}] || d[destination{host: host}]
+		host = asciiLower(host)
+		return host, port, d[destination{host: host, port: p}] || d[destination{host: host}]
 	}
 	for k := range d {
 		if k.prefix.IsValid() && k.prefix.Contains(a) && (k.port == p || k.port == 0) {
-			return true
+			return a.String(), port, true
 		}
 	}
-	return false
+	return "", "", false
 }
 
 func handleProxy(w http.ResponseWriter, r *http.Request) {
@@ -157,11 +196,9 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	vars := mux.Vars(r)
-	host := vars["host"]
-	port := vars["port"]
-
-	if !allowed.allows(host, port) {
-		log.Warningf("Refusing destination %q:%q from %s", host, port, r.RemoteAddr)
+	host, port, ok := allowed.check(vars["host"], vars["port"])
+	if !ok {
+		log.Warningf("Refusing destination %q:%q from %s", vars["host"], vars["port"], r.RemoteAddr)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -233,6 +270,11 @@ func main() {
 	}
 
 	log.Infof("huproxy %s", huproxy.Version)
+	if len(allowed) == 0 {
+		log.Infof("No -allow given, any destination is allowed")
+	} else {
+		log.Infof("Allowed destinations: %s", allowed)
+	}
 	m := mux.NewRouter()
 	m.HandleFunc(fmt.Sprintf("/%s/{host}/{port}", *url), handleProxy)
 	s := &http.Server{
