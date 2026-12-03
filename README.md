@@ -69,6 +69,30 @@ Start proxy with specific <IP:port>:
 ./huproxy -listen 10.1.2.3:8086
 ```
 
+Only allow some destinations (default is to allow any). `-allow` may be
+repeated. A destination is a host name, an address or a prefix, followed by a
+port number, or by `*` for any port. Write IPv6 addresses and prefixes in
+brackets:
+
+```bash
+./huproxy -allow shell.example.com:22 -allow '[2001:db8::1]:22'
+./huproxy -allow '192.0.2.0/24:22' -allow '[2001:db8::/32]:*'
+```
+
+How a request is compared with the list:
+
+* Host names are compared case-insensitively and are not resolved. The client
+  must use the same name, and a name never matches an address or a prefix. So
+  a prefix only applies when the client sends an address. With the `%h` of
+  the client examples below, that is when ssh was given an address.
+* Addresses are compared as addresses, however they are written. An
+  IPv4-mapped IPv6 address (`::ffff:192.0.2.1`) is the IPv4 address.
+* Ports are compared as numbers. With a list in place a request must name the
+  port by number, not by service name.
+* A prefix allows every address in it, including the loopback and link-local
+  addresses of the proxy host itself if they are inside it. All of IPv4 and
+  all of IPv6 are two destinations, `0.0.0.0/0` and `[::/0]`.
+
 ## Running
 
 These commands assume that HTTPS is used. If not, then change "wss://"

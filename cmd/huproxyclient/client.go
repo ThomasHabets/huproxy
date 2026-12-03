@@ -91,6 +91,12 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// proxyplease logs to stdout by default, and stdout carries the tunnel.
+	proxyplease.SetDebugf(func(format string, a ...interface{}) {
+		if *verbose {
+			log.Infof("proxyplease."+format, a...)
+		}
+	})
 	dialContext := proxyplease.NewDialContext(proxyplease.Proxy{})
 
 	dialer := websocket.Dialer{
