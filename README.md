@@ -82,11 +82,16 @@ brackets:
 How a request is compared with the list:
 
 * Host names are compared case-insensitively and are not resolved. The client
-  must use the same name, and a name never matches an address or a prefix. So
+  must use the same name, and a name never matches an address or a prefix. A
+  name in `-allow` is made of letters, digits, `-`, `_` and `.`, and cannot
+  end in a number: `010.0.0.1` is neither a name nor an address. So
   a prefix only applies when the client sends an address. With the `%h` of
   the client examples below, that is when ssh was given an address.
 * Addresses are compared as addresses, however they are written. An
   IPv4-mapped IPv6 address (`::ffff:192.0.2.1`) is the IPv4 address.
+  Addresses with a zone (`fe80::1%eth0`) are not supported.
+* What the proxy connects to is the name, address and port that matched,
+  not the client's spelling of them.
 * Ports are compared as numbers. With a list in place a request must name the
   port by number, not by service name.
 * A prefix allows every address in it, including the loopback and link-local
