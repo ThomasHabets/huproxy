@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -39,6 +40,7 @@ var (
 	handshakeTimeout = flag.Duration("handshake_timeout", 10*time.Second, "Handshake timeout.")
 	writeTimeout     = flag.Duration("write_timeout", 10*time.Second, "Write timeout.")
 	url              = flag.String("url", "proxy", "Path to listen to.")
+	maxSession       = flag.Duration("max_session", 0, "Maximum session length. 0 for no limit.")
 
 	allowed  = destinations{}
 	upgrader websocket.Upgrader
@@ -217,6 +219,19 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.Close()
 
+	if *maxSession > 0 {
+		t := time.AfterFunc(*maxSession, func() {
+			log.Infof("Closing session to %q:%q after %v", host, port, *maxSession)
+			if err := conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "maximum session length reached"),
+				time.Now().Add(*writeTimeout)); err != nil && err != websocket.ErrCloseSent {
+				log.Warningf("Error sending close message: %v", err)
+			}
+			s.Close()
+		})
+		defer t.Stop()
+	}
+
 	// websocket -> server
 	go func() {
 		for {
@@ -251,7 +266,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			log.Warningf("Error sending close message: %v", err)
 		}
-	} else if err != nil {
+	} else if err != nil && !errors.Is(err, net.ErrClosed) {
 		log.Warningf("Reading from file: %v", err)
 	}
 }

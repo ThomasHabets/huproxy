@@ -137,3 +137,6 @@ If remote server uses self-signed or invalid certificate then use `-insecure_con
 ```bash
 ssh -o 'ProxyCommand=./huproxyclient -insecure_conn wss://proxy.example.com/proxy/%h/%p' shell.example.com
 ```
+
+To close sessions after a maximum length, start huproxy with `-max_session`,
+for example `-max_session 12h`.
