@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aus/proxyplease"
@@ -182,12 +183,17 @@ func main() {
 	}
 	defer conn.Close()
 
+	var failed atomic.Bool
+
 	// websocket -> stdout
 	go func() {
 		for {
 			mt, r, err := conn.NextReader()
 			if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-				return
+				if failed.Load() {
+					os.Exit(1)
+				}
+				os.Exit(0)
 			}
 			if err != nil {
 				log.Fatal(err)
@@ -197,6 +203,7 @@ func main() {
 			}
 			if _, err := io.Copy(os.Stdout, r); err != nil {
 				log.Errorf("Reading from websocket: %v", err)
+				failed.Store(true)
 				cancel()
 			}
 		}
@@ -213,10 +220,10 @@ func main() {
 		}
 	} else if err != nil {
 		log.Errorf("reading from stdin: %v", err)
-		cancel()
+		failed.Store(true)
 	}
 
-	if ctx.Err() != nil {
+	if failed.Load() {
 		os.Exit(1)
 	}
 }
