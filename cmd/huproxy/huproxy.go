@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -41,6 +42,7 @@ var (
 	writeTimeout     = flag.Duration("write_timeout", 10*time.Second, "Write timeout.")
 	url              = flag.String("url", "proxy", "Path to listen to.")
 	maxSession       = flag.Duration("max_session", 0, "Maximum session length. 0 for no limit.")
+	userHeader       = flag.String("user_header", "", "HTTP header with the user name to log, set by an authenticating proxy in front.")
 
 	allowed  = destinations{}
 	upgrader websocket.Upgrader
@@ -193,6 +195,31 @@ func (d destinations) check(host, port string) (string, string, bool) {
 	return "", "", false
 }
 
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// sessionName describes a session for logging. Header values are quoted,
+// since they come from the client unless a proxy in front replaces them.
+func sessionName(r *http.Request, host, port string) string {
+	s := "from " + r.RemoteAddr
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		s += fmt.Sprintf(" (X-Forwarded-For %q)", xff)
+	}
+	if *userHeader != "" {
+		s += fmt.Sprintf(" user %q", r.Header.Get(*userHeader))
+	}
+	return s + fmt.Sprintf(" to %q:%q", host, port)
+}
+
 func handleProxy(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -218,6 +245,16 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.Close()
+
+	session := sessionName(r, host, port)
+	log.Infof("Session %s started", session)
+	start := time.Now()
+	var toDest int64
+	fromDest := &countingReader{r: s}
+	defer func() {
+		log.Infof("Session %s ended after %v, %d bytes to destination, %d bytes from destination",
+			session, time.Since(start).Round(time.Millisecond), atomic.LoadInt64(&toDest), fromDest.n)
+	}()
 
 	if *maxSession > 0 {
 		t := time.AfterFunc(*maxSession, func() {
@@ -250,7 +287,9 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 				log.Errorf("received non-binary websocket message")
 				return
 			}
-			if _, err := io.Copy(s, r); err != nil {
+			n, err := io.Copy(s, r)
+			atomic.AddInt64(&toDest, n)
+			if err != nil {
 				log.Warningf("Reading from websocket: %v", err)
 				cancel()
 			}
@@ -259,7 +298,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// server -> websocket
 	// TODO: NextWriter() seems to be broken.
-	if err := huproxy.File2WS(ctx, cancel, s, conn); err == io.EOF {
+	if err := huproxy.File2WS(ctx, cancel, fromDest, conn); err == io.EOF {
 		if err := conn.WriteControl(websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
 			time.Now().Add(*writeTimeout)); err == websocket.ErrCloseSent {

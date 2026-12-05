@@ -56,6 +56,23 @@ server {
 
 ```
 
+huproxy logs when a session starts and ends, with client address,
+destination, duration and bytes each way. The `X-Forwarded-For` header is
+logged if present. To also log the user that nginx authenticated, have nginx
+set a header and name it with `-user_header`:
+
+```nginx
+        proxy_set_header X-Remote-User $remote_user;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+```bash
+./huproxy -user_header X-Remote-User
+```
+
+Headers are only as trustworthy as the proxy setting them; a client that can
+reach huproxy directly can send anything.
+
 Start proxy:
 
 ```bash
