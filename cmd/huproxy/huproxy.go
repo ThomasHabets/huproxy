@@ -220,6 +220,14 @@ func sessionName(r *http.Request, host, port string) string {
 	return s + fmt.Sprintf(" to %q:%q", host, port)
 }
 
+// checkOrigin refuses every request that has an Origin header. Browsers
+// send one with every websocket handshake, and huproxyclient sends none.
+// Comparing Origin with Host instead would admit a DNS rebinding page.
+func checkOrigin(r *http.Request) bool {
+	_, ok := r.Header["Origin"]
+	return !ok
+}
+
 func handleProxy(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -323,9 +331,7 @@ func main() {
 		ReadBufferSize:   1024,
 		WriteBufferSize:  1024,
 		HandshakeTimeout: *handshakeTimeout,
-		CheckOrigin: func(r *http.Request) bool {
-			return true
-		},
+		CheckOrigin:      checkOrigin,
 	}
 
 	log.Infof("huproxy %s", huproxy.Version)
