@@ -23,7 +23,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const releaseVersion = "0.01"
+const releaseVersion = "v0.1.0"
 
 // The release workflow sets this for tags outside the module's major version.
 var releaseCommit string
