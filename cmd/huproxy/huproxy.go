@@ -311,8 +311,13 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	version := flag.Bool("version", false, "Print the version and exit.")
 	flag.Var(allowed, "allow", "Allowed destination: host:port, address:port or prefix:port, where port may be * for any port. May be repeated. Default is to allow any destination.")
 	flag.Parse()
+	if *version {
+		fmt.Println(huproxy.Version)
+		return
+	}
 
 	upgrader = websocket.Upgrader{
 		ReadBufferSize:   1024,

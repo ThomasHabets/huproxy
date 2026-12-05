@@ -102,7 +102,12 @@ func dialError(url string, resp *http.Response, err error) {
 }
 
 func main() {
+	version := flag.Bool("version", false, "Print the version and exit.")
 	flag.Parse()
+	if *version {
+		fmt.Println(huproxy.Version)
+		return
+	}
 
 	if flag.NArg() != 1 {
 		log.Fatalf("Want exactly one arg")

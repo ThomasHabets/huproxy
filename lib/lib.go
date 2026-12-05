@@ -16,14 +16,53 @@ package lib
 import (
 	"context"
 	"io"
+	"runtime/debug"
+	"strings"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/gorilla/websocket"
 )
 
-const (
-	Version = "0.01"
-)
+const releaseVersion = "0.01"
+
+// The release workflow sets this for tags outside the module's major version.
+var releaseCommit string
+
+// Version identifies the release and, for development builds, the source tree.
+var Version = buildVersion()
+
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return releaseVersion
+	}
+
+	var revision string
+	var dirty bool
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			dirty = setting.Value == "true"
+		}
+	}
+
+	suffix := revision
+	if revision == releaseCommit || strings.TrimSuffix(info.Main.Version, "+dirty") == releaseVersion {
+		suffix = ""
+	}
+	if dirty {
+		if suffix != "" {
+			suffix += "."
+		}
+		suffix += "dirty"
+	}
+	if suffix == "" {
+		return releaseVersion
+	}
+	return releaseVersion + "+" + suffix
+}
 
 // File2WS copies everything from the reader into the websocket,
 // stopping on error or context cancellation.

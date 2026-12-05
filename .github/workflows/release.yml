@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 1.2.3 (defaults to the next patch)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Require successful Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+
+      - name: Wait for commit checks
+        id: push-checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh run list --repo "$GITHUB_REPOSITORY" \
+            --workflow go-test.yml --branch "$GITHUB_REF_NAME" --event push \
+            --commit "$GITHUB_SHA" --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')"
+          if [[ -z "$run_id" ]]; then
+            # Pushes made with GITHUB_TOKEN do not trigger the Go tests workflow.
+            echo "run-presubmit=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 30
+          conclusion="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --json conclusion --jq '.conclusion')"
+          if [[ "$conclusion" != success ]]; then
+            echo "::error::Go tests for commit $GITHUB_SHA concluded: $conclusion"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.push-checks.outputs.run-presubmit == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        if: steps.push-checks.outputs.run-presubmit == 'true'
+        with:
+          go-version: '1.25'
+      - name: Test the dispatch commit when there is no push run
+        if: steps.push-checks.outputs.run-presubmit == 'true'
+        run: ./extra/pre-commit
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+
+      - name: Choose release tag
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          version_pattern='(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)'
+          version="$VERSION"
+          if [[ -z "$version" ]]; then
+            latest="$(git tag --list --sort=-version:refname |
+              awk -v pattern="^v${version_pattern}$" '$0 ~ pattern && !found { print; found=1 }')"
+            version=0.1.0
+            if [[ "$latest" =~ ^v${version_pattern}$ ]]; then
+              version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+            fi
+          fi
+          if [[ ! "$version" =~ ^${version_pattern}$ ]]; then
+            echo "::error::Version must be in the form MAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          tag="v$version"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "::error::Tag $tag already exists"
+            exit 1
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and test the release version
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          sed -i -E "s/^const releaseVersion = \"[^\"]*\"$/const releaseVersion = \"$TAG\"/" lib/lib.go
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add lib/lib.go
+          git commit -m "Release $TAG"
+          git tag "$TAG"
+          ./extra/pre-commit
+
+      - name: Build release archives
+        id: build
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          CGO_ENABLED: '0'
+        run: |
+          dist="$(mktemp -d "$RUNNER_TEMP/huproxy-release.XXXXXX")"
+          printf 'dist=%s\n' "$dist" >> "$GITHUB_OUTPUT"
+          ldflags="-X github.com/ThomasHabets/huproxy/lib.releaseCommit=$(git rev-parse HEAD)"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            export GOOS="${target%/*}" GOARCH="${target#*/}"
+            package="huproxy-${TAG}-${GOOS}-${GOARCH}"
+            mkdir -p "$dist/$package"
+            for command in huproxy huproxyclient; do
+              binary="$dist/$package/$command"
+              if [[ "$GOOS" == windows ]]; then
+                binary="$binary.exe"
+              fi
+              go build -trimpath -buildvcs=true -ldflags "$ldflags" -o "$binary" "./cmd/$command"
+              if [[ "$GOOS/$GOARCH" == linux/amd64 ]]; then
+                test "$("$binary" -version)" = "$TAG"
+              fi
+            done
+            if [[ "$GOOS" == windows ]]; then
+              zip -q -j "$dist/$package.zip" "$dist/$package"/*
+            else
+              tar -czf "$dist/$package.tar.gz" -C "$dist/$package" .
+            fi
+            rm -r "$dist/$package"
+          done
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DIST: ${{ steps.build.outputs.dist }}
+        run: |
+          git push --atomic origin "HEAD:$GITHUB_REF" "refs/tags/$TAG"
+          gh release create "$TAG" "$DIST"/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes
