@@ -1,7 +1,7 @@
 # HUProxy
 
-Copyright 2017 Google Inc.
-Copyright 2026 Thomas Habets <thomas@habets.se>
+* Copyright 2017 Google Inc.
+* Copyright 2026 Thomas Habets <thomas@habets.se>
 
 HTTP(S)-Upgrade Proxy — Tunnel anything (but primarily SSH) over HTTP
 websockets.
