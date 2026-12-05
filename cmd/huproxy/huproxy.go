@@ -279,6 +279,8 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// websocket -> server
 	go func() {
+		// Unblocks the read from the server below.
+		defer s.Close()
 		for {
 			mt, r, err := conn.NextReader()
 			if websocket.IsCloseError(err,
