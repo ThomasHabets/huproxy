@@ -148,6 +148,23 @@ ssh -o 'ProxyCommand=./huproxyclient -token=@$HOME/.huproxy.token wss://proxy.ex
 ssh -o 'ProxyCommand=./huproxyclient -token_cmd="get-token --audience huproxy" wss://proxy.example.com/proxy/%h/%p' shell.example.com
 ```
 
+A server in front of several proxy hosts can redirect the connection to
+one of them, for example from a shared address to the address of a single
+host, so that the session does not move when the shared address does.
+huproxyclient follows one such redirect and sends the credentials there
+too. It follows only to the same host, or to a name in the parent domain of
+the host it connected to: from `proxy.example.com` to `node1.example.com`,
+not to `node1.example.net`. A parent domain that is a public suffix, such
+as the `co.uk` of `proxy.co.uk`, does not count. A redirect between a
+connection with TLS and one without is refused. In nginx, in the server of
+the shared name:
+
+```nginx
+    location /proxy/ {
+        return 307 https://node1.example.com$request_uri;
+    }
+```
+
 If remote server uses self-signed or invalid certificate then use `-insecure_conn`, for example:
 
 ```bash
