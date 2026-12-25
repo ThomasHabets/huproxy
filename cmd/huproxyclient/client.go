@@ -125,11 +125,13 @@ func isName(host string) bool {
 	return true
 }
 
-// inDomainOf reports whether host is the host from, or a name in the parent
-// domain of from: in example.com when from is proxy.example.com. An address
-// has no domain, and neither has a name whose parent is a public suffix, as
-// the com of example.com or the co.uk of example.co.uk: anyone can register
-// a name there.
+// inDomainOf reports whether `host` part of the domain from host name `from`.
+//
+// * foo.example.com is part of example.com
+// * foo.example.com is also part of the domain for bar.example.com.
+// * example.com is even part of bar.example.com
+//
+// Public suffixes (e.g. co.uk) do not count as "being part of".
 func inDomainOf(host, from string) bool {
 	host, ok := lowerASCII(host)
 	if !ok {
