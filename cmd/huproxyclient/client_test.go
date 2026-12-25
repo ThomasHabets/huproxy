@@ -42,7 +42,7 @@ func TestInDomainOf(t *testing.T) {
 		{"node1.example.com", "proxy.example.com", true},
 		{"NODE1.Example.COM.", "proxy.example.com", true},
 		{"a.b.example.com", "proxy.example.com", true},
-		{"example.com", "proxy.example.com", true},
+		{"example.com", "proxy.example.com", false},
 		{"proxy.example.com", "proxy.example.com", true},
 		{"192.0.2.1", "192.0.2.1", true},
 		{"2001:db8::1", "2001:DB8::1", true},
