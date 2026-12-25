@@ -142,7 +142,8 @@ func isNumber(label string) bool {
 // * foo.example.com is also part of the domain for bar.example.com.
 // * example.com is NOT part of bar.example.com
 //
-// Public suffixes (e.g. co.uk) do not count as "being part of".
+// The domain is the registered one: the public suffix (e.g. co.uk) and one
+// more label. `host` and `from` must share it.
 func inDomainOf(host, from string) bool {
 	host, ok := lowerASCII(host)
 	if !ok {
@@ -163,14 +164,15 @@ func inDomainOf(host, from string) bool {
 	if !isName(host) || !isName(from) {
 		return false
 	}
-	_, parent, _ := strings.Cut(from, ".")
-	if parent == "" {
+	domain, err := publicsuffix.EffectiveTLDPlusOne(from)
+	if err != nil {
 		return false
 	}
-	if suffix, _ := publicsuffix.PublicSuffix(parent); suffix == parent {
+	other, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
 		return false
 	}
-	return host == parent || strings.HasSuffix(host, "."+parent)
+	return other == domain && host != domain
 }
 
 // printable returns u for a message, a user name and a password x-ed out.
