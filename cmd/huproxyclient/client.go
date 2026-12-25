@@ -33,6 +33,7 @@ import (
 	"github.com/aus/proxyplease"
 	"github.com/gorilla/websocket"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 
 	huproxy "github.com/ThomasHabets/huproxy/lib"
@@ -87,16 +88,15 @@ func commandToken(command string) (string, error) {
 	return t, nil
 }
 
-// asciiLower lowercases A to Z only. strings.ToLower also turns letters such
-// as U+0130 and U+212A into ASCII ones, which would let another name pass.
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
+// lowerASCII returns host in ASCII and lower case, a label that is not
+// ASCII as its IDNA form. Lower case is taken after that, where it cannot
+// turn another letter into an ASCII one.
+func lowerASCII(host string) (string, bool) {
+	ascii, err := idna.ToASCII(host)
+	if err != nil {
+		return "", false
 	}
-	return string(b)
+	return strings.ToLower(ascii), true
 }
 
 // isName reports whether host is written as a host name: labels of letters,
@@ -125,8 +125,16 @@ func isName(host string) bool {
 // the com of example.com or the co.uk of example.co.uk: anyone can register
 // a name there.
 func inDomainOf(host, from string) bool {
-	host = strings.TrimSuffix(asciiLower(host), ".")
-	from = strings.TrimSuffix(asciiLower(from), ".")
+	host, ok := lowerASCII(host)
+	if !ok {
+		return false
+	}
+	from, ok = lowerASCII(from)
+	if !ok {
+		return false
+	}
+	host = strings.TrimSuffix(host, ".")
+	from = strings.TrimSuffix(from, ".")
 	if host == "" || from == "" {
 		return false
 	}

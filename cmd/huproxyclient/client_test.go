@@ -75,6 +75,11 @@ func TestInDomainOf(t *testing.T) {
 		{"node1.l\u0130nk.example", "proxy.link.example", false},
 		{"node1.lin\u212a.example", "proxy.link.example", false},
 		{"node1.LINK.example", "proxy.link.example", true},
+		{"b\u00fccher.example.com", "proxy.example.com", true},
+		{"xn--bcher-kva.example.com", "proxy.b\u00fccher.example.com", true},
+		{"node1.xn--bcher-kva.example.com", "proxy.b\u00fccher.example.com", true},
+		{"node1.example.com\u3002evil.net", "proxy.example.com", false},
+		{"evil.net\uff0eexample.com", "proxy.example.com", false},
 		{"", "proxy.example.com", false},
 		{"node1.example.com", "", false},
 	} {
