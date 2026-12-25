@@ -89,9 +89,8 @@ func commandToken(command string) (string, error) {
 	return t, nil
 }
 
-// lowerASCII returns host in ASCII and lower case, a label that is not
-// ASCII as its IDNA form. Lower case is taken after that, where it cannot
-// turn another letter into an ASCII one.
+// lowerASCII takes a hostname and returns the lower case IDNA-decoded
+// representation, with success status as the second return value.
 func lowerASCII(host string) (string, bool) {
 	ascii, err := idna.ToASCII(host)
 	if err != nil {
