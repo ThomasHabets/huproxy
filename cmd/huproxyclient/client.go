@@ -99,10 +99,16 @@ func lowerASCII(host string) (string, bool) {
 	return strings.ToLower(ascii), true
 }
 
-// isName reports whether host is written as a host name: labels of letters,
-// digits, "-" and "_", the last of them not a number, which is how an IPv4
-// address ends, also one written short.
+// isName reports whether `host` looks like a hostname.
+//
+// Labels separated by ".", where a label is digits, "-" and "_" (though
+// technically underscore is not valid).
+//
+// A raw IP address is not considered a name.
 func isName(host string) bool {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return false
+	}
 	labels := strings.Split(host, ".")
 	for _, label := range labels {
 		if label == "" {
@@ -116,7 +122,7 @@ func isName(host string) bool {
 			}
 		}
 	}
-	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
+	return true
 }
 
 // inDomainOf reports whether host is the host from, or a name in the parent
