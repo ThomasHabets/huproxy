@@ -129,7 +129,7 @@ func isName(host string) bool {
 //
 // * foo.example.com is part of example.com
 // * foo.example.com is also part of the domain for bar.example.com.
-// * example.com is even part of bar.example.com
+// * example.com is NOT part of bar.example.com
 //
 // Public suffixes (e.g. co.uk) do not count as "being part of".
 func inDomainOf(host, from string) bool {
