@@ -107,7 +107,7 @@ func lowerASCII(host string) (string, bool) {
 //
 // A raw IP address is not considered a name.
 func isName(host string) bool {
-	if _, err := netip.ParseAddr(s); err == nil {
+	if _, err := netip.ParseAddr(host); err == nil {
 		return false
 	}
 	labels := strings.Split(host, ".")
