@@ -104,7 +104,9 @@ func lowerASCII(host string) (string, bool) {
 // Labels separated by ".", where a label is digits, "-" and "_" (though
 // technically underscore is not valid).
 //
-// A raw IP address is not considered a name.
+// A raw IP address is not considered a name. Neither is a host whose last
+// label is a number, because a resolver may read it as an IPv4 address:
+// `127.1`, `0177.0.0.1` and `127.0x1` are all 127.0.0.1 to the C library.
 func isName(host string) bool {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return false
@@ -122,7 +124,16 @@ func isName(host string) bool {
 			}
 		}
 	}
-	return true
+	return !isNumber(labels[len(labels)-1])
+}
+
+// isNumber reports whether `label` is a number the way an IPv4 address may
+// be written: only digits, or `0x` followed by any hex digits.
+func isNumber(label string) bool {
+	if strings.HasPrefix(label, "0x") {
+		return strings.Trim(label[2:], "0123456789abcdef") == ""
+	}
+	return strings.Trim(label, "0123456789") == ""
 }
 
 // inDomainOf reports whether `host` part of the domain from host name `from`.
