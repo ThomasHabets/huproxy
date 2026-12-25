@@ -230,7 +230,7 @@ func redirectTarget(from, location string) (string, error) {
 		return "", fmt.Errorf("%q is not a websocket URL", shown)
 	}
 	if base.Scheme != u.Scheme {
-		return "", fmt.Errorf("redirect scheme mismatch: from %q to %q for %q", base.Scheme, u.scheme, shown)
+		return "", fmt.Errorf("redirect scheme mismatch: from %q to %q for %q", base.Scheme, u.Scheme, shown)
 	}
 	if u.User != nil {
 		return "", fmt.Errorf("%q holds credentials", shown)
