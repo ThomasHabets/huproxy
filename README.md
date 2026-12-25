@@ -148,6 +148,29 @@ ssh -o 'ProxyCommand=./huproxyclient -token=@$HOME/.huproxy.token wss://proxy.ex
 ssh -o 'ProxyCommand=./huproxyclient -token_cmd="get-token --audience huproxy" wss://proxy.example.com/proxy/%h/%p' shell.example.com
 ```
 
+The proxy can redirect the client to another host. This is useful when
+several proxy hosts share one address: each host redirects new connections
+to its own name, so that a long session stays on that host even if the
+shared address moves to another one.
+
+huproxyclient follows one redirect, and sends the credentials to the new
+host too. It refuses a redirect that:
+
+* Goes to another host that is not in the same registered domain. The
+  registered domain is the public suffix plus one label, so
+  `proxy.example.com` may redirect to `node1.example.com`, but not to
+  `node1.example.net`, and not to `example.com` itself.
+* Changes between TLS and no TLS.
+* Has a username or password in its URL.
+
+Example for nginx, in the `server` block of the shared name:
+
+```nginx
+    location /proxy/ {
+        return 307 https://node1.example.com$request_uri;
+    }
+```
+
 If remote server uses self-signed or invalid certificate then use `-insecure_conn`, for example:
 
 ```bash

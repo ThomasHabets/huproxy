@@ -22,6 +22,8 @@ import (
 	"io"
 	"io/ioutil"
 	"net/http"
+	"net/netip"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -32,6 +34,8 @@ import (
 	"github.com/aus/proxyplease"
 	"github.com/gorilla/websocket"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 
 	huproxy "github.com/ThomasHabets/huproxy/lib"
 )
@@ -83,6 +87,192 @@ func commandToken(command string) (string, error) {
 		return "", fmt.Errorf("empty output")
 	}
 	return t, nil
+}
+
+// lowerASCII takes a hostname and returns the lower case IDNA-encoded
+// representation, with success status as the second return value.
+func lowerASCII(host string) (string, bool) {
+	ascii, err := idna.ToASCII(host)
+	if err != nil {
+		return "", false
+	}
+	return strings.ToLower(ascii), true
+}
+
+// isName reports whether `host` looks like a hostname.
+//
+// Labels separated by ".", where a label is letters, digits, "-" and "_"
+// (though technically underscore is not valid).
+//
+// A raw IP address is not considered a name. Neither is a host whose last
+// label is a number, because a resolver may read it as an IPv4 address:
+// `127.1`, `0177.0.0.1` and `127.0x1` are all 127.0.0.1 to the C library.
+func isName(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if label == "" {
+			return false
+		}
+		for _, c := range []byte(label) {
+			switch {
+			case 'a' <= c && c <= 'z', '0' <= c && c <= '9', c == '-', c == '_':
+			default:
+				return false
+			}
+		}
+	}
+	return !isNumber(labels[len(labels)-1])
+}
+
+// isNumber reports whether `label` could be one part of an IPv4 address:
+// all digits, or `0x` followed by zero or more hex digits.
+func isNumber(label string) bool {
+	if strings.HasPrefix(label, "0x") {
+		return strings.Trim(label[2:], "0123456789abcdef") == ""
+	}
+	return strings.Trim(label, "0123456789") == ""
+}
+
+// inDomainOf reports whether `host` is part of the domain from host name
+// `from`.
+//
+// * foo.example.com is part of example.com
+// * foo.example.com is also part of the domain for bar.example.com.
+// * example.com is NOT part of bar.example.com
+//
+// The domain is the registered one: the public suffix (e.g. co.uk) and one
+// more label. `host` and `from` must share it, and `host` must not be the
+// domain itself.
+//
+// If `host` equals `from` the answer is always yes, also for IP addresses.
+func inDomainOf(host, from string) bool {
+	host, ok := lowerASCII(host)
+	if !ok {
+		return false
+	}
+	from, ok = lowerASCII(from)
+	if !ok {
+		return false
+	}
+	host = strings.TrimSuffix(host, ".")
+	from = strings.TrimSuffix(from, ".")
+	if host == "" || from == "" {
+		return false
+	}
+	if host == from {
+		return true
+	}
+	if !isName(host) || !isName(from) {
+		return false
+	}
+	domain, err := publicsuffix.EffectiveTLDPlusOne(from)
+	if err != nil {
+		return false
+	}
+	other, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return false
+	}
+	return other == domain && host != domain
+}
+
+// printable returns the URL `u` as a string for log and error messages,
+// with any username and password replaced by "xxxxx".
+func printable(u *neturl.URL) string {
+	if u.User == nil {
+		return u.String()
+	}
+	masked := *u
+	if _, ok := u.User.Password(); ok {
+		masked.User = neturl.UserPassword("xxxxx", "xxxxx")
+	} else {
+		masked.User = neturl.User("xxxxx")
+	}
+	return masked.String()
+}
+
+// redirectTarget returns the websocket URL to connect to when the server at
+// URL `from` redirects to `location`, or an error if the redirect must not
+// be followed.
+//
+// The credentials are sent to the new URL too, so its host must be the same
+// as that of `from`, or in the same domain. See `inDomainOf`.
+//
+// A redirect between TLS and no TLS is refused in both directions. Following
+// one from ws to wss would hide that the credentials were already sent in
+// clear text.
+//
+// A `location` with a username or password is refused.
+func redirectTarget(from, location string) (string, error) {
+	base, err := neturl.Parse(from)
+	if err != nil {
+		return "", err
+	}
+	if location == "" {
+		return "", fmt.Errorf("no Location header")
+	}
+	u, err := base.Parse(location)
+	if err != nil {
+		// Don't return the parser's error: it quotes `location`, credentials included.
+		return "", fmt.Errorf("the Location header is not a URL")
+	}
+	shown := printable(u)
+	switch u.Scheme {
+	case "ws", "wss":
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	default:
+		return "", fmt.Errorf("%q is not a websocket URL", shown)
+	}
+	if base.Scheme != u.Scheme {
+		return "", fmt.Errorf("redirect scheme mismatch: from %q to %q for %q", base.Scheme, u.Scheme, shown)
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("%q holds credentials", shown)
+	}
+	if !inDomainOf(u.Hostname(), base.Hostname()) {
+		return "", fmt.Errorf("host %q is not in the domain of %q", u.Hostname(), base.Hostname())
+	}
+	return u.String(), nil
+}
+
+// dial opens the websocket at `url`, sending the headers `head`.
+//
+// If the server answers with a redirect that `redirectTarget` accepts, dial
+// follows it once, with the same headers. An error from that second attempt
+// names the URL of the redirect.
+func dial(dialer *websocket.Dialer, url string, head http.Header) (*websocket.Conn, *http.Response, error) {
+	conn, resp, err := dialer.Dial(url, head)
+	if err == nil || resp == nil {
+		return conn, resp, err
+	}
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return conn, resp, err
+	}
+	location := resp.Header.Get("Location")
+	if location == "" {
+		return conn, resp, err
+	}
+	next, rerr := redirectTarget(url, location)
+	if rerr != nil {
+		return nil, nil, fmt.Errorf("refusing the redirect (HTTP %d): %v", resp.StatusCode, rerr)
+	}
+	if *verbose {
+		log.Infof("Redirected to %s", next)
+	}
+	conn, resp, err = dialer.Dial(next, head)
+	if err != nil {
+		err = fmt.Errorf("after the redirect to %q: %w", next, err)
+	}
+	return conn, resp, err
 }
 
 func dialError(url string, resp *http.Response, err error) {
@@ -182,7 +372,7 @@ func main() {
 		dialer.TLSClientConfig.Certificates = []tls.Certificate{cert}
 	}
 
-	conn, resp, err := dialer.Dial(url, head)
+	conn, resp, err := dial(&dialer, url, head)
 	if err != nil {
 		dialError(url, resp, err)
 	}
