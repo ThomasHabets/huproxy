@@ -290,7 +290,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err != nil {
-				log.Errorf("nextreader: %v", err)
+				log.Errorf("nextreader: %q", err)
 				return
 			}
 			if mt != websocket.BinaryMessage {
