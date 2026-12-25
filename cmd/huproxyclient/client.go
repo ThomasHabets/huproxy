@@ -154,6 +154,20 @@ func inDomainOf(host, from string) bool {
 	return host == parent || strings.HasSuffix(host, "."+parent)
 }
 
+// printable returns u for a message, a user name and a password x-ed out.
+func printable(u *neturl.URL) string {
+	if u.User == nil {
+		return u.String()
+	}
+	masked := *u
+	if _, ok := u.User.Password(); ok {
+		masked.User = neturl.UserPassword("xxxxx", "xxxxx")
+	} else {
+		masked.User = neturl.User("xxxxx")
+	}
+	return masked.String()
+}
+
 // redirectTarget returns the websocket URL that location names, seen from
 // the URL from. Its host must be in the domain of from, since the
 // credentials are sent there too. A redirect between a connection with TLS
@@ -169,8 +183,10 @@ func redirectTarget(from, location string) (string, error) {
 	}
 	u, err := base.Parse(location)
 	if err != nil {
-		return "", err
+		// Not the parser's error, which quotes the Location with any credentials.
+		return "", fmt.Errorf("the Location header is not a URL")
 	}
+	shown := printable(u)
 	switch u.Scheme {
 	case "ws", "wss":
 	case "http":
@@ -178,16 +194,16 @@ func redirectTarget(from, location string) (string, error) {
 	case "https":
 		u.Scheme = "wss"
 	default:
-		return "", fmt.Errorf("%q is not a websocket URL", location)
+		return "", fmt.Errorf("%q is not a websocket URL", shown)
 	}
 	if base.Scheme == "wss" && u.Scheme != "wss" {
-		return "", fmt.Errorf("%q has no TLS", location)
+		return "", fmt.Errorf("%q has no TLS", shown)
 	}
 	if base.Scheme != "wss" && u.Scheme == "wss" {
-		return "", fmt.Errorf("%q has TLS and %q has not", location, from)
+		return "", fmt.Errorf("%q has TLS and %q has not", shown, from)
 	}
 	if u.User != nil {
-		return "", fmt.Errorf("%q holds credentials", location)
+		return "", fmt.Errorf("%q holds credentials", shown)
 	}
 	if !inDomainOf(u.Hostname(), base.Hostname()) {
 		return "", fmt.Errorf("host %q is not in the domain of %q", u.Hostname(), base.Hostname())

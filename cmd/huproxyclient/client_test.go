@@ -123,6 +123,31 @@ func TestRedirectTarget(t *testing.T) {
 			t.Errorf("redirectTarget(%q, %q) = %q, %v; want %q, error %v", test.from, test.location, got, err, test.want, test.wantErr)
 		}
 	}
+	for _, test := range []struct {
+		from     string
+		location string
+		shown    string
+	}{
+		{from, "https://alice:sesame@node1.example.com/proxy/h/22", "https://xxxxx:xxxxx@node1.example.com/proxy/h/22"},
+		{from, "https://alice@node1.example.com/proxy/h/22", "https://xxxxx@node1.example.com/proxy/h/22"},
+		{from, "//alice:sesame@node1.example.com/proxy/h/22", "wss://xxxxx:xxxxx@node1.example.com/proxy/h/22"},
+		{from, "http://alice:sesame@node1.example.com/proxy/h/22", "http://xxxxx:xxxxx@node1.example.com/proxy/h/22"},
+		{from, "ftp://alice:sesame@node1.example.com/proxy/h/22", "ftp://xxxxx:xxxxx@node1.example.com/proxy/h/22"},
+		{"ws://proxy.example.com/proxy/h/22", "https://alice:sesame@node1.example.com/proxy/h/22", "https://xxxxx:xxxxx@node1.example.com/proxy/h/22"},
+		{from, "https://alice:sesame@node1.example.com:port/proxy/h/22", ""},
+		{from, "https://alice:sesame@node1 .example.com/proxy/h/22", ""},
+		{from, "https://alice:sesame%zz@node1.example.com/proxy/h/22", ""},
+	} {
+		_, err := redirectTarget(test.from, test.location)
+		if err == nil {
+			t.Errorf("redirectTarget(%q, %q) gave no error", test.from, test.location)
+			continue
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "alice") || strings.Contains(msg, "sesame") || !strings.Contains(msg, test.shown) {
+			t.Errorf("redirectTarget(%q, %q) = %v; want an error that shows %q and no credentials", test.from, test.location, err, test.shown)
+		}
+	}
 }
 
 func TestDialRedirect(t *testing.T) {
