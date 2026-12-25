@@ -52,6 +52,7 @@ func TestInDomainOf(t *testing.T) {
 		{"node1.example.net", "proxy.example.com", false},
 		{"node1.example.com", "a.b.example.com", true},
 		{"node1.example.com", "example.com", true},
+		// s3.amazonaws.com is a public suffix below a registered domain.
 		{"evil.s3.amazonaws.com", "proxy.amazonaws.com", false},
 		{"node1.example.co.uk", "proxy.example.co.uk", true},
 		{"other.co.uk", "proxy.co.uk", false},
@@ -79,12 +80,15 @@ func TestInDomainOf(t *testing.T) {
 		{"node_1.example.com", "proxy.example.com", true},
 		{"node1.example.com", ".example.com", false},
 		{"node1.example.com", "proxy..example.com", false},
+		// U+0130 and U+212A are not "i" and "k", but strings.ToLower turns
+		// them into those.
 		{"node1.l\u0130nk.example", "proxy.link.example", false},
 		{"node1.lin\u212a.example", "proxy.link.example", false},
 		{"node1.LINK.example", "proxy.link.example", true},
 		{"b\u00fccher.example.com", "proxy.example.com", true},
 		{"xn--bcher-kva.example.com", "proxy.b\u00fccher.example.com", true},
 		{"node1.xn--bcher-kva.example.com", "proxy.b\u00fccher.example.com", true},
+		// U+3002 and U+FF0E look like "." but do not separate labels here.
 		{"node1.example.com\u3002evil.net", "proxy.example.com", false},
 		{"evil.net\uff0eexample.com", "proxy.example.com", false},
 		{"", "proxy.example.com", false},

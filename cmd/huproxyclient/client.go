@@ -89,7 +89,7 @@ func commandToken(command string) (string, error) {
 	return t, nil
 }
 
-// lowerASCII takes a hostname and returns the lower case IDNA-decoded
+// lowerASCII takes a hostname and returns the lower case IDNA-encoded
 // representation, with success status as the second return value.
 func lowerASCII(host string) (string, bool) {
 	ascii, err := idna.ToASCII(host)
@@ -101,8 +101,8 @@ func lowerASCII(host string) (string, bool) {
 
 // isName reports whether `host` looks like a hostname.
 //
-// Labels separated by ".", where a label is digits, "-" and "_" (though
-// technically underscore is not valid).
+// Labels separated by ".", where a label is letters, digits, "-" and "_"
+// (though technically underscore is not valid).
 //
 // A raw IP address is not considered a name. Neither is a host whose last
 // label is a number, because a resolver may read it as an IPv4 address:
@@ -127,8 +127,8 @@ func isName(host string) bool {
 	return !isNumber(labels[len(labels)-1])
 }
 
-// isNumber reports whether `label` is a number the way an IPv4 address may
-// be written: only digits, or `0x` followed by any hex digits.
+// isNumber reports whether `label` could be one part of an IPv4 address:
+// all digits, or `0x` followed by zero or more hex digits.
 func isNumber(label string) bool {
 	if strings.HasPrefix(label, "0x") {
 		return strings.Trim(label[2:], "0123456789abcdef") == ""
@@ -136,14 +136,18 @@ func isNumber(label string) bool {
 	return strings.Trim(label, "0123456789") == ""
 }
 
-// inDomainOf reports whether `host` part of the domain from host name `from`.
+// inDomainOf reports whether `host` is part of the domain from host name
+// `from`.
 //
 // * foo.example.com is part of example.com
 // * foo.example.com is also part of the domain for bar.example.com.
 // * example.com is NOT part of bar.example.com
 //
 // The domain is the registered one: the public suffix (e.g. co.uk) and one
-// more label. `host` and `from` must share it.
+// more label. `host` and `from` must share it, and `host` must not be the
+// domain itself.
+//
+// If `host` equals `from` the answer is always yes, also for IP addresses.
 func inDomainOf(host, from string) bool {
 	host, ok := lowerASCII(host)
 	if !ok {
@@ -175,7 +179,8 @@ func inDomainOf(host, from string) bool {
 	return other == domain && host != domain
 }
 
-// printable returns u for a message, a user name and a password x-ed out.
+// printable returns the URL `u` as a string for log and error messages,
+// with any username and password replaced by "xxxxx".
 func printable(u *neturl.URL) string {
 	if u.User == nil {
 		return u.String()
@@ -189,11 +194,18 @@ func printable(u *neturl.URL) string {
 	return masked.String()
 }
 
-// redirectTarget returns the websocket URL that location names, seen from
-// the URL from. Its host must be in the domain of from, since the
-// credentials are sent there too. A redirect between a connection with TLS
-// and one without is refused in both directions: following one from ws to
-// wss would hide that the credentials went out in clear text first.
+// redirectTarget returns the websocket URL to connect to when the server at
+// URL `from` redirects to `location`, or an error if the redirect must not
+// be followed.
+//
+// The credentials are sent to the new URL too, so its host must be the same
+// as that of `from`, or in the same domain. See `inDomainOf`.
+//
+// A redirect between TLS and no TLS is refused in both directions. Following
+// one from ws to wss would hide that the credentials were already sent in
+// clear text.
+//
+// A `location` with a username or password is refused.
 func redirectTarget(from, location string) (string, error) {
 	base, err := neturl.Parse(from)
 	if err != nil {
@@ -204,7 +216,7 @@ func redirectTarget(from, location string) (string, error) {
 	}
 	u, err := base.Parse(location)
 	if err != nil {
-		// Not the parser's error, which quotes the Location with any credentials.
+		// Don't return the parser's error: it quotes `location`, credentials included.
 		return "", fmt.Errorf("the Location header is not a URL")
 	}
 	shown := printable(u)
@@ -232,9 +244,11 @@ func redirectTarget(from, location string) (string, error) {
 	return u.String(), nil
 }
 
-// dial opens the websocket at url. It follows one redirect, sending the same
-// headers, if redirectTarget accepts where it leads. An error after the
-// redirect names the URL it led to.
+// dial opens the websocket at `url`, sending the headers `head`.
+//
+// If the server answers with a redirect that `redirectTarget` accepts, dial
+// follows it once, with the same headers. An error from that second attempt
+// names the URL of the redirect.
 func dial(dialer *websocket.Dialer, url string, head http.Header) (*websocket.Conn, *http.Response, error) {
 	conn, resp, err := dialer.Dial(url, head)
 	if err == nil || resp == nil {

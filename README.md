@@ -148,17 +148,22 @@ ssh -o 'ProxyCommand=./huproxyclient -token=@$HOME/.huproxy.token wss://proxy.ex
 ssh -o 'ProxyCommand=./huproxyclient -token_cmd="get-token --audience huproxy" wss://proxy.example.com/proxy/%h/%p' shell.example.com
 ```
 
-A server in front of several proxy hosts can redirect the connection to
-one of them, for example from a shared address to the address of a single
-host, so that the session does not move when the shared address does.
-huproxyclient follows one such redirect and sends the credentials there
-too. It follows only to the same host, or to a name in the registered
-domain of the host it connected to: from `proxy.example.com` to
-`node1.example.com`, not to `node1.example.net` and not to `example.com`
-itself. The registered domain is the public suffix and one more label, so
-`proxy.example.co.uk` and `other.co.uk` do not share one. A redirect
-between a connection with TLS and one without is refused. In nginx, in the
-server of the shared name:
+The proxy can redirect the client to another host. This is useful when
+several proxy hosts share one address: each host redirects new connections
+to its own name, so that a long session stays on that host even if the
+shared address moves to another one.
+
+huproxyclient follows one redirect, and sends the credentials to the new
+host too. It refuses a redirect that:
+
+* Goes to another host that is not in the same registered domain. The
+  registered domain is the public suffix plus one label, so
+  `proxy.example.com` may redirect to `node1.example.com`, but not to
+  `node1.example.net`, and not to `example.com` itself.
+* Changes between TLS and no TLS.
+* Has a username or password in its URL.
+
+Example for nginx, in the `server` block of the shared name:
 
 ```nginx
     location /proxy/ {
