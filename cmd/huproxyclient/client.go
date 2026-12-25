@@ -143,18 +143,14 @@ func isNumber(label string) bool {
 // * foo.example.com is also part of the domain for bar.example.com.
 // * example.com is NOT part of bar.example.com
 //
-// The domain is the registered one: the public suffix (e.g. co.uk) and one
-// more label. `host` and `from` must share it, and `host` must not be the
-// domain itself.
+// The domain is the registered one, see `registeredDomain`. `host` and `from`
+// must share it, and `host` must not be the domain itself.
 //
 // If `host` equals `from` the answer is always yes, also for IP addresses.
 func inDomainOf(host, from string) bool {
-	host, ok := lowerASCII(host)
-	if !ok {
-		return false
-	}
-	from, ok = lowerASCII(from)
-	if !ok {
+	host, hostOK := lowerASCII(host)
+	from, fromOK := lowerASCII(from)
+	if !hostOK || !fromOK {
 		return false
 	}
 	host = strings.TrimSuffix(host, ".")
@@ -165,18 +161,26 @@ func inDomainOf(host, from string) bool {
 	if host == from {
 		return true
 	}
-	if !isName(host) || !isName(from) {
-		return false
+	hostDomain, hostOK := registeredDomain(host)
+	fromDomain, fromOK := registeredDomain(from)
+	return hostOK && fromOK && hostDomain == fromDomain && host != hostDomain
+}
+
+// registeredDomain returns the registered domain of `host`, with success
+// status as the second return value.
+//
+// The registered domain is the public suffix (e.g. co.uk) and one more
+// label. A `host` that is not a name has none. A public suffix on its own,
+// such as co.uk, has none either.
+//
+// `host` must be lower case, IDNA-encoded and without a trailing dot.
+// Anything else is not a name.
+func registeredDomain(host string) (string, bool) {
+	if !isName(host) {
+		return "", false
 	}
-	domain, err := publicsuffix.EffectiveTLDPlusOne(from)
-	if err != nil {
-		return false
-	}
-	other, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
-		return false
-	}
-	return other == domain && host != domain
+	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
+	return domain, err == nil
 }
 
 // printable returns the URL `u` as a string for log and error messages,
