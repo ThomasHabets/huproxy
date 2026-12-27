@@ -64,6 +64,14 @@ func buildVersion() string {
 	return releaseVersion + "+" + suffix
 }
 
+// NotifyDrain is the payload of the ping that huproxy sends to ask its
+// clients to leave, for example before a restart.
+//
+// A ping whose payload starts with "notify:" is a notification from the
+// server. A client answers one that it does not know with a pong, like any
+// other ping, and does nothing more.
+const NotifyDrain = "notify:drain"
+
 // File2WS copies everything from the reader into the websocket,
 // stopping on error or context cancellation.
 func File2WS(ctx context.Context, cancel func(), src io.Reader, dst *websocket.Conn) error {

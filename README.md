@@ -179,3 +179,37 @@ ssh -o 'ProxyCommand=./huproxyclient -insecure_conn wss://proxy.example.com/prox
 
 To close sessions after a maximum length, start huproxy with `-max_session`,
 for example `-max_session 12h`.
+
+To ask the clients to leave before a restart, send huproxy the signal
+`SIGUSR1`. huproxy then sends a ping with the payload `notify:drain` on every
+open session, and does nothing more. The sessions stay open and new ones are
+accepted, so with several proxy hosts, take this one out of the load balancer
+first. There is no such signal on Windows.
+
+```bash
+pkill -USR1 -x huproxy
+```
+
+A huproxyclient that was started with `-drain_cmd` runs that command through
+the shell every time the ping arrives, unless the command is still running
+from an earlier ping. The command gets no input, and its output goes to
+stderr. A client started without `-drain_cmd`, or an older client, answers
+the ping and does nothing more.
+
+With ssh connection sharing, the command can close a connection that nobody
+uses and leave one that is in use alone. `ssh -O stop` makes an idle master
+exit, and makes a master with open sessions stop taking new ones, so that
+the next ssh opens a connection of its own. It stops whichever master
+listens on the `ControlPath` at that moment, which need not be the one whose
+huproxyclient got the ping: after an earlier drain it can be a newer master,
+also one that goes through another proxy host.
+
+```bash
+cat >> ~/.ssh/config << EOF
+Host shell.example.com
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 1h
+    ProxyCommand /path/to/huproxyclient -drain_cmd "ssh -S ~/.ssh/cm-%r@%h:%p -O stop %h > /dev/null 2>&1" wss://proxy.example.com/proxy/%h/%p
+EOF
+```
