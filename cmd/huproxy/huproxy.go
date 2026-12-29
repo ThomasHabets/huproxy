@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -46,7 +47,47 @@ var (
 
 	allowed  = destinations{}
 	upgrader websocket.Upgrader
+	open     = &sessions{conns: map[*websocket.Conn]bool{}}
 )
+
+// sessions is the set of open websocket connections.
+type sessions struct {
+	mu    sync.Mutex
+	conns map[*websocket.Conn]bool
+}
+
+func (s *sessions) add(c *websocket.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.conns[c] = true
+}
+
+func (s *sessions) remove(c *websocket.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.conns, c)
+}
+
+// drain asks the client of every open session to leave, and returns the
+// number of sessions that were asked.
+//
+// Each client is sent a ping with the payload `huproxy.NotifyDrain`. Nothing
+// is closed and nothing is remembered: a client that stays is served as
+// before, and a session that starts later is not asked.
+func (s *sessions) drain() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		go func() {
+			// In the background and without a deadline: a slow client must not hold up
+			// the others, and a write that times out leaves the connection unusable.
+			if err := c.WriteControl(websocket.PingMessage, []byte(huproxy.NotifyDrain), time.Time{}); err != nil {
+				log.Warningf("Error sending drain ping to %s: %v", c.RemoteAddr(), err)
+			}
+		}()
+	}
+	return len(s.conns)
+}
 
 type destination struct {
 	host   string
@@ -254,6 +295,9 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.Close()
 
+	open.add(conn)
+	defer open.remove(conn)
+
 	session := sessionName(r, host, port)
 	log.Infof("Session %s started", session)
 	start := time.Now()
@@ -343,6 +387,7 @@ func main() {
 	} else {
 		log.Infof("Allowed destinations: %s", allowed)
 	}
+	drainOnSignal()
 	m := mux.NewRouter()
 	m.HandleFunc(fmt.Sprintf("/%s/{host}/{port}", *url), handleProxy)
 	s := &http.Server{

@@ -45,6 +45,7 @@ var (
 	basicAuth    = flag.String("auth", "", "HTTP Basic Auth in @<filename> or <username>:<password> format.")
 	oauthToken   = flag.String("token", "", "OAuth2 authentication token in @<filename> or JSON web token format.")
 	tokenCmd     = flag.String("token_cmd", "", "Command that prints the OAuth2 authentication token. Run through the shell.")
+	drainCmd     = flag.String("drain_cmd", "", "Command to run when the server asks its clients to leave, such as before a restart. Run through the shell.")
 	certFile     = flag.String("cert", "", "Certificate Auth File")
 	keyFile      = flag.String("key", "", "Certificate Key File")
 	verbose      = flag.Bool("verbose", false, "Verbose.")
@@ -68,15 +69,19 @@ func secretString(s string) (string, error) {
 	return s, nil
 }
 
+// shell returns the command that runs `command` through the shell, which
+// is `cmd /C` on Windows.
+func shell(command string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return exec.Command("cmd", "/C", command)
+	}
+	return exec.Command("sh", "-c", command)
+}
+
 // commandToken runs command through the shell and returns its trimmed
 // output. The command's stderr is passed through.
 func commandToken(command string) (string, error) {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd", "/C", command)
-	} else {
-		cmd = exec.Command("sh", "-c", command)
-	}
+	cmd := shell(command)
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
 	if err != nil {
@@ -279,6 +284,47 @@ func dial(dialer *websocket.Dialer, url string, head http.Header) (*websocket.Co
 	return conn, resp, err
 }
 
+// drainCommand returns the command that runs `command` through the shell
+// when the server asks the client to leave.
+//
+// The command gets no input, and its output goes to stderr, because stdin
+// and stdout carry the tunnel.
+func drainCommand(command string) *exec.Cmd {
+	cmd := shell(command)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	return cmd
+}
+
+// pingHandler returns the handler for the pings that the server sends on
+// `conn`.
+//
+// The handler answers every ping with a pong. If the ping is the one that
+// asks the clients to leave, see `huproxy.NotifyDrain`, it also starts
+// `command`, unless `command` is empty or is still running from an earlier
+// ping.
+//
+// The payload of a ping is only compared. It is never passed to the command.
+func pingHandler(conn *websocket.Conn, command string) func(string) error {
+	var running atomic.Bool
+	return func(data string) error {
+		if data == huproxy.NotifyDrain && command != "" && running.CompareAndSwap(false, true) {
+			go func() {
+				defer running.Store(false)
+				// Logged only with -verbose, because a write to a closed stderr
+				// ends the client, and whoever read stderr may be gone by now.
+				if err := drainCommand(command).Run(); err != nil && *verbose {
+					log.Warningf("Drain command %q: %v", command, err)
+				}
+			}()
+		}
+		// In the background and without a deadline: a slow connection must not hold
+		// up the reading, and a write that times out leaves the connection unusable.
+		go conn.WriteControl(websocket.PongMessage, []byte(data), time.Time{})
+		return nil
+	}
+}
+
 func dialError(url string, resp *http.Response, err error) {
 	if resp != nil {
 		extra := ""
@@ -381,6 +427,7 @@ func main() {
 		dialError(url, resp, err)
 	}
 	defer conn.Close()
+	conn.SetPingHandler(pingHandler(conn, *drainCmd))
 
 	var failed atomic.Bool
 
