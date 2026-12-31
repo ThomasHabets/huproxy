@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         if: steps.push-checks.outputs.run-presubmit == 'true'
         with:
-          go-version: '1.25'
+          go-version: '1.26'
       - name: Test the dispatch commit when there is no push run
         if: steps.push-checks.outputs.run-presubmit == 'true'
         run: ./extra/pre-commit
@@ -74,7 +74,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7.1.0
         with:
-          go-version: '1.25'
+          go-version: '1.26'
 
       - name: Choose release tag
         id: version
